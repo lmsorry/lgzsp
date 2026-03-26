@@ -90,28 +90,51 @@ class XposedInit : IXposedHookLoadPackage {
     }
 
     /**
-     * 找到一个安全的插入位置。
-     * StatusIconContainer 要求所有子 View 都实现 StatusIconDisplayable 接口，
-     * 普通 TextView 插入其中会导致 ClassCastException 崩溃。
-     * 所以要往上找到 StatusIconContainer 之外的容器再插入。
+     * 在WiFi View内部找到水平排列的LinearLayout，把IP TextView加进去。
+     *
+     * WiFi View的内部结构大致是：
+     *   OplusModernStatusBarWifiView (FrameLayout)
+     *     └── AlphaOptimizedLinearLayout (horizontal) ← 加到这里！
+     *           ├── AlphaOptimizedImageView (WiFi图标，类名不含"wifi")
+     *           └── ...
+     *
+     * 注意：AlphaOptimizedImageView 类名不含"wifi"，所以不能用类名匹配，
+     * 直接找内部第一个有子View的LinearLayout即可（targetView已确认是WiFi View）。
      */
-    private fun findSafeParent(targetView: View): Pair<ViewGroup, Int>? {
-        var view: View = targetView
+    private fun findHorizontalLinearLayout(targetView: View): LinearLayout? {
+        if (targetView !is ViewGroup) return null
 
-        while (true) {
-            val parent = view.parent as? ViewGroup ?: return null
+        // 先dump一下view结构方便调试
+        dumpViewHierarchy(targetView, 0)
 
-            // 如果父容器是 StatusIconContainer，继续往上找
-            val parentClassName = parent.javaClass.name
-            if (parentClassName.contains("StatusIconContainer")) {
-                XposedBridge.log("$TAG: [addIP] 父View是StatusIconContainer，继续往上查找安全位置")
-                view = parent
-                continue
+        for (i in 0 until targetView.childCount) {
+            val child = targetView.getChildAt(i)
+            val childName = child.javaClass.name
+            XposedBridge.log("$TAG: [findLL] 子View[$i]: $childName, childCount=${(child as? ViewGroup)?.childCount ?: "N/A"}")
+
+            // 匹配 LinearLayout 及其子类（如 AlphaOptimizedLinearLayout）
+            if (child is LinearLayout && child.childCount > 0) {
+                XposedBridge.log("$TAG: [findLL] ✓ 找到LinearLayout: $childName, 子View数=${child.childCount}")
+                return child
             }
+            // 递归查找
+            val found = findHorizontalLinearLayout(child)
+            if (found != null) return found
+        }
+        return null
+    }
 
-            // 找到了安全的容器，返回 (容器, 该容器中WiFi相关子View的index)
-            val index = parent.indexOfChild(view)
-            return Pair(parent, index)
+    private fun dumpViewHierarchy(view: View, depth: Int) {
+        val indent = "  ".repeat(depth)
+        val name = view.javaClass.name
+        val childCount = if (view is ViewGroup) view.childCount else 0
+        XposedBridge.log("$TAG: [dump] $indent$name (children=$childCount)")
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                if (depth < 5) { // 只打印前5层避免日志太多
+                    dumpViewHierarchy(view.getChildAt(i), depth + 1)
+                }
+            }
         }
     }
 
@@ -125,46 +148,31 @@ class XposedInit : IXposedHookLoadPackage {
         val ipTextView = TextView(context).apply {
             text = if (ipText.isNotEmpty()) ".$ipText" else ""
             textSize = 10f
-            setTextColor(Color.WHITE)
+            setTextColor(Color.BLACK)
             setPadding(2, 0, 0, 0)
             gravity = Gravity.CENTER_VERTICAL
             includeFontPadding = false
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }
 
-        // 找到安全的父容器（绕开 StatusIconContainer）
-        val (parent, index) = findSafeParent(targetView) ?: run {
-            XposedBridge.log("$TAG: [addIP] 无法找到安全的父容器")
-            targetView.postDelayed({ tryAddIPToView(targetView) }, 1000)
-            return
-        }
-
-        XposedBridge.log("$TAG: [addIP] 安全父容器: ${parent.javaClass.name}, 插入位置: ${index + 1}")
-
-        when (parent) {
-            is LinearLayout -> {
-                ipTextView.layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                }
+        // 在WiFi View内部找到水平LinearLayout
+        val layout = findHorizontalLinearLayout(targetView)
+        if (layout != null) {
+            ipTextView.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_VERTICAL
             }
-            else -> {
-                ipTextView.layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            }
+            layout.addView(ipTextView)
+            targetView.setTag(TAG_KEY, true)
+            wifiViewFound = true
+            XposedBridge.log("$TAG: ✓ IP TextView已添加到内部LinearLayout")
+            startIPUpdateLoop(context, ipTextView)
+        } else {
+            XposedBridge.log("$TAG: [addIP] 未找到内部LinearLayout，延迟重试")
+            targetView.postDelayed({ tryAddIPToView(targetView) }, 500)
         }
-
-        parent.addView(ipTextView, index + 1)
-        targetView.setTag(TAG_KEY, true)
-        wifiViewFound = true
-
-        XposedBridge.log("$TAG: ✓ IP TextView已添加! parent=${parent.javaClass.simpleName}, index=${index + 1}")
-
-        startIPUpdateLoop(context, ipTextView)
     }
 
     private fun scheduleViewTreeScan() {
