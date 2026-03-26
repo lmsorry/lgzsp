@@ -1,0 +1,32 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Android Studio
+.idea/
+*.apk
+*.ap_
+*.dex
+
+# Built application files
+app/build/
+build/
+
+# SystemUI analysis files (large, not needed in repo)
+SystemUI.apk
+SystemUI_extracted/
+
+# LSPosed logs
+*.log

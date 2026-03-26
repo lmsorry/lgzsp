@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">WiFi IP 显示</string>
+    <string name="module_description">在状态栏WiFi图标后面显示IP地址最后一段</string>
+    <string name="main_title">WiFi IP 显示模块</string>
+    <string name="refresh">刷新</string>
+    <string name="save">保存</string>
+    <string name="find_class_name">如何查找类名</string>
+    <string name="config_keywords">配置关键词</string>
+</resources>
